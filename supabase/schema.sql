@@ -162,6 +162,9 @@ CREATE POLICY "players_select" ON public.players FOR SELECT TO authenticated USI
 
 -- Lots
 CREATE POLICY "lots_select" ON public.auction_lots FOR SELECT TO authenticated USING (true);
+CREATE POLICY "lots_insert" ON public.auction_lots FOR INSERT TO authenticated WITH CHECK (true);
+CREATE POLICY "lots_update" ON public.auction_lots FOR UPDATE TO authenticated USING (true);
+CREATE POLICY "lots_delete" ON public.auction_lots FOR DELETE TO authenticated USING (true);
 
 -- Bids
 CREATE POLICY "bids_select" ON public.bids FOR SELECT TO authenticated USING (true);
@@ -169,6 +172,9 @@ CREATE POLICY "bids_insert" ON public.bids FOR INSERT TO authenticated WITH CHEC
 
 -- Squad picks
 CREATE POLICY "picks_select" ON public.squad_picks FOR SELECT TO authenticated USING (true);
+CREATE POLICY "picks_insert" ON public.squad_picks FOR INSERT TO authenticated WITH CHECK (true);
+CREATE POLICY "picks_update" ON public.squad_picks FOR UPDATE TO authenticated USING (true);
+CREATE POLICY "picks_delete" ON public.squad_picks FOR DELETE TO authenticated USING (true);
 
 -- Skips
 CREATE POLICY "skips_select" ON public.skips FOR SELECT TO authenticated USING (true);

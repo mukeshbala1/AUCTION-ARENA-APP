@@ -400,7 +400,14 @@ async function checkAndRecoverRoom(room) {
   const { activeLot, nextPendingLot } = await hydrateAuctionState(roomCode, room);
 
   if (activeLot) {
-    const remainingSeconds = getRemainingSeconds(activeLot.started_at, AUCTION_TIMER_SECONDS);
+    let remainingSeconds = getRemainingSeconds(activeLot.started_at, AUCTION_TIMER_SECONDS);
+
+    // If room was suspended while viewers were away, resume with preserved timerValue instead of 0
+    if (state.timerValue > 0 && remainingSeconds <= 0) {
+      remainingSeconds = state.timerValue;
+      activeLot.started_at = new Date(Date.now() - (AUCTION_TIMER_SECONDS - remainingSeconds) * 1000).toISOString();
+      supabase.from('auction_lots').update({ started_at: activeLot.started_at }).eq('id', activeLot.id).catch(() => {});
+    }
 
     if (remainingSeconds <= 0) {
       console.log(`[auction][recovery] room=${roomCode} lot=${activeLot.lot_number} timer expired, resolving stalled lot`);
@@ -483,8 +490,8 @@ async function cleanupFinishedRooms() {
 function emitCurrentStateToSocket(socket, roomCode) {
   const state = roomStates[roomCode]
   if (!state) return
+  const isPaused = Boolean(state.paused || state.pauseRequested)
   if (state.phase === 'unsold_round') socket.emit('auction:is_unsold_round')
-  if (state.paused || state.pauseRequested) socket.emit('auction:paused')
   const activeLot = state.lotQueue[state.lotIdx]
   if (activeLot && activeLot.status === 'active') {
     socket.emit('auction:player_up', {
@@ -495,6 +502,8 @@ function emitCurrentStateToSocket(socket, roomCode) {
       basePriceLakhs: activeLot.base_price_lakhs,
       soldCount: state.soldCount,
       unsoldCount: state.unsoldCount,
+      seconds: state.timerValue,
+      isPaused: isPaused,
     })
     socket.emit('auction:bid', {
       teamId: state.currentBid.teamId,
@@ -502,7 +511,10 @@ function emitCurrentStateToSocket(socket, roomCode) {
       amountLakhs: state.currentBid.amount,
       timestamp: Date.now(),
     })
-    socket.emit('auction:timer', { seconds: state.timerValue })
+    socket.emit('auction:timer', { seconds: state.timerValue, isPaused: isPaused })
+  }
+  if (isPaused) {
+    socket.emit('auction:paused')
   }
 }
 
@@ -520,16 +532,23 @@ io.on('connection', socket => {
     // ✅ FIX: If socket is already in this room (reconnect scenario),
     // just re-emit current state from memory — skip DB hydration entirely.
     if (alreadyInRoom) {
-      const { data: room } = await supabase.from('rooms').select('status').eq('code', roomCode).single()
+      const { data: room } = await supabase.from('rooms').select('*').eq('code', roomCode).single()
       if (['active', 'paused'].includes(room?.status)) {
         const state = roomStates[roomCode]
-        if (state?.autoPausedNoViewers && isAuctionViewerPage(page)) {
+        const wasAutoPaused = Boolean(state?.autoPausedNoViewers)
+        if (wasAutoPaused && isAuctionViewerPage(page)) {
           state.paused = false
           state.autoPausedNoViewers = false
+          io.to(roomCode).emit('auction:resumed')
         }
-        // If in-memory state is fresh enough, serve from memory only
+        // If in-memory state is fresh enough, serve from memory
         if (state && state.lotQueue.length > 0) {
           emitCurrentStateToSocket(socket, roomCode)
+          if (isAuctionViewerPage(page) && !state.timerId && !state.paused && room.status === 'active') {
+            checkAndRecoverRoom(room).catch(err =>
+              console.error(`[rejoin][recovery:error] room=${roomCode}`, err)
+            )
+          }
           return
         }
         // Memory is stale (e.g. server restart) — do a single hydrate
@@ -537,7 +556,7 @@ io.on('connection', socket => {
         if (fullRoom) {
           const { state: hydratedState } = await hydrateAuctionState(roomCode, fullRoom)
           emitCurrentStateToSocket(socket, roomCode)
-          if (isAuctionViewerPage(page) && !hydratedState.timerId && !hydratedState.paused) {
+          if (isAuctionViewerPage(page) && !hydratedState.timerId && !hydratedState.paused && fullRoom.status === 'active') {
             checkAndRecoverRoom(fullRoom).catch(err =>
               console.error(`[rejoin][recovery:error] room=${roomCode}`, err)
             )
@@ -561,14 +580,16 @@ io.on('connection', socket => {
       console.log(`[rejoin] Hydrating active room state: ${roomCode}`)
       const { state } = await hydrateAuctionState(roomCode, room)
       state.paused = room.status === 'paused' || state.paused
-      if (state.autoPausedNoViewers && isAuctionViewerPage(page)) {
+      const wasAutoPaused = Boolean(state.autoPausedNoViewers)
+      if (wasAutoPaused && isAuctionViewerPage(page)) {
         state.paused = false
         state.autoPausedNoViewers = false
+        io.to(roomCode).emit('auction:resumed')
       }
       emitCurrentStateToSocket(socket, roomCode)
 
-      // ✅ FIX: Only trigger recovery if timer is NOT already running
-      if (isAuctionViewerPage(page) && !state.timerId && !state.paused) {
+      // ✅ FIX: Trigger recovery if timer is NOT already running and room is active
+      if (isAuctionViewerPage(page) && !state.timerId && !state.paused && room.status === 'active') {
         checkAndRecoverRoom(room).catch(err =>
           console.error(`[rejoin][recovery:error] room=${roomCode}`, err)
         )
@@ -926,7 +947,7 @@ function startTimer(roomCode, lot, options = {}) {
     if (state.timerId !== timerId) return
     if (state.paused) return
 
-    io.to(roomCode).emit('auction:timer', { seconds: state.timerValue })
+    io.to(roomCode).emit('auction:timer', { seconds: state.timerValue, isPaused: false })
 
     if (state.timerValue <= 0) {
       console.log(

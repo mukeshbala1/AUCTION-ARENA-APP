@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../core/theme/app_colors.dart';
 import '../core/utils/formatters.dart';
 import '../models/player.dart';
+import 'player_avatar.dart';
 
 /// 3D Animated Flip Card for the Bid Section of AuctionScreen.
 /// Gracefully rotates and flips into view whenever a new player lot arrives.
@@ -99,11 +100,13 @@ class _PlayerFlipCardState extends State<PlayerFlipCard>
 
     final roleColor = AppColors.getRoleColor(player.role);
     final flag = AppColors.getCountryFlag(player.country);
-    final sportEmoji = widget.sport == 'kabaddi'
-        ? '🤼'
-        : widget.sport == 'football'
-            ? '⚽'
-            : '🏏';
+    final sportEmoji = widget.sport == 'ipl_legends'
+        ? '🏆'
+        : widget.sport == 'kabaddi'
+            ? '🤼'
+            : widget.sport == 'football'
+                ? '⚽'
+                : '🏏';
 
     return AnimatedBuilder(
       animation: _animation,
@@ -147,15 +150,8 @@ class _PlayerFlipCardState extends State<PlayerFlipCard>
               clipBehavior: Clip.none,
               children: [
                 Container(
-                  width: 64,
-                  height: 64,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: AppColors.surfaceLight,
-                    border: Border.all(
-                      color: roleColor.withOpacity(0.8),
-                      width: 2.5,
-                    ),
                     boxShadow: [
                       BoxShadow(
                         color: roleColor.withOpacity(0.35),
@@ -164,25 +160,17 @@ class _PlayerFlipCardState extends State<PlayerFlipCard>
                       ),
                     ],
                   ),
-                  child: ClipOval(
-                    child: player.photoUrl != null &&
-                            player.photoUrl!.isNotEmpty
-                        ? Image.network(
-                            player.photoUrl!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Center(
-                              child: Text(
-                                sportEmoji,
-                                style: const TextStyle(fontSize: 28),
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Text(
-                              sportEmoji,
-                              style: const TextStyle(fontSize: 28),
-                            ),
-                          ),
+                  child: PlayerAvatar(
+                    player: player,
+                    size: 64,
+                    border: Border.all(
+                      color: roleColor.withOpacity(0.8),
+                      width: 2.5,
+                    ),
+                    fallback: Text(
+                      sportEmoji,
+                      style: const TextStyle(fontSize: 28),
+                    ),
                   ),
                 ),
                 Positioned(

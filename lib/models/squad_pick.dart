@@ -4,7 +4,8 @@ class SquadPick {
   final String id;
   final String roomId;
   final String teamId;
-  final String playerId;
+  final String? playerId;
+  final String? legendPlayerId;
   final String? lotId;
   final int pricePaidLakhs;
   final DateTime? pickedAt;
@@ -14,7 +15,8 @@ class SquadPick {
     required this.id,
     required this.roomId,
     required this.teamId,
-    required this.playerId,
+    this.playerId,
+    this.legendPlayerId,
     this.lotId,
     required this.pricePaidLakhs,
     this.pickedAt,
@@ -22,13 +24,15 @@ class SquadPick {
   });
 
   int get amountLakhs => pricePaidLakhs;
+  String get effectivePlayerId => playerId ?? legendPlayerId ?? player?.id ?? '';
 
   factory SquadPick.fromJson(Map<String, dynamic> json) {
     return SquadPick(
       id: json['id'] as String,
       roomId: json['room_id'] as String,
       teamId: json['team_id'] as String,
-      playerId: json['player_id'] as String,
+      playerId: json['player_id'] as String?,
+      legendPlayerId: json['legend_player_id'] as String?,
       lotId: json['lot_id'] as String?,
       pricePaidLakhs: (json['price_paid_lakhs'] as num?)?.toInt() ?? 0,
       pickedAt: json['picked_at'] != null
@@ -46,6 +50,7 @@ class SquadPick {
       'room_id': roomId,
       'team_id': teamId,
       'player_id': playerId,
+      'legend_player_id': legendPlayerId,
       'lot_id': lotId,
       'price_paid_lakhs': pricePaidLakhs,
     };

@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../core/config/auction_modes.dart';
 import '../core/config/supabase_config.dart';
 import '../models/user_profile.dart';
 import '../models/room.dart';
@@ -210,6 +213,51 @@ class SupabaseService {
     final user = currentUser;
     if (user == null) throw Exception('Must be logged in to create a room');
 
+    final effectiveTeamName = teamName.isNotEmpty ? teamName : 'Admin Team';
+
+    // Prefer the authoritative backend API (validates mode rules including ipl_legends)
+    final token = client.auth.currentSession?.accessToken;
+    if (token != null && token.isNotEmpty) {
+      try {
+        final uri = Uri.parse('${AuctionModes.apiBaseUrl}/api/rooms');
+        final res = await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'sport': sport,
+                'adminId': user.id,
+                'teamName': effectiveTeamName,
+                'roomName': roomName.isNotEmpty ? roomName : null,
+                'settings': {
+                  'squadLimit': squadLimit,
+                  'purseLakhs': purseLakhs,
+                  'maxOverseas': maxOverseas,
+                  'playerOrder': playerOrder,
+                },
+              }),
+            )
+            .timeout(const Duration(seconds: 20));
+
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        if (res.statusCode >= 200 && res.statusCode < 300 && body['room'] is Map) {
+          return Room.fromJson(Map<String, dynamic>.from(body['room'] as Map));
+        }
+        if (res.statusCode >= 400 && res.statusCode < 500) {
+          throw Exception(body['error']?.toString() ?? 'Could not create room');
+        }
+      } catch (e) {
+        if (e.toString().contains('Exception:') &&
+            !e.toString().contains('TimeoutException')) {
+          rethrow;
+        }
+        debugPrint('API createRoom fallback to Supabase: $e');
+      }
+    }
+
     final code = generateRoomCode();
     final roomData = {
       'code': code,
@@ -230,7 +278,7 @@ class SupabaseService {
     await client.from('room_teams').insert({
       'room_id': room.id,
       'user_id': user.id,
-      'team_name': teamName.isNotEmpty ? teamName : 'Admin Team',
+      'team_name': effectiveTeamName,
       'purse_remaining_lakhs': purseLakhs,
       'overseas_count': 0,
       'squad_count': 0,
@@ -241,6 +289,23 @@ class SupabaseService {
   }
 
   Future<Room?> getRoomByCode(String code) async {
+    final normalizedCode = code.trim().toUpperCase();
+    if (normalizedCode.isEmpty) return null;
+
+    // Fetch lightweight room header first to know the player embed table (players vs ipl_legends_players)
+    String? sport;
+    try {
+      final header = await client
+          .from('rooms')
+          .select('sport')
+          .eq('code', normalizedCode)
+          .maybeSingle();
+      sport = header?['sport'] as String?;
+    } catch (_) {}
+
+    final mode = AuctionModes.getMode(sport);
+    final playerEmbed = mode.playerEmbed;
+
     try {
       final res = await client
           .from('rooms')
@@ -252,46 +317,98 @@ class SupabaseService {
               user:users(id, display_name, team_name, avatar_url),
               squad_picks(
                 *,
-                player:players(*)
+                $playerEmbed
               )
             )
           ''')
-          .eq('code', code.toUpperCase())
+          .eq('code', normalizedCode)
           .maybeSingle();
 
       if (res != null) {
         return Room.fromJson(res);
       }
     } catch (e) {
-      // Fallback query if relationships differ
+      debugPrint('Primary getRoomByCode failed, trying backend/fallback: $e');
+    }
+
+    // Fallback to Render API (works even before room join or under stricter RLS)
+    try {
+      final uri = Uri.parse('${AuctionModes.apiBaseUrl}/api/rooms/${Uri.encodeComponent(normalizedCode)}');
+      final apiRes = await http.get(uri).timeout(const Duration(seconds: 15));
+      if (apiRes.statusCode == 200) {
+        final json = jsonDecode(apiRes.body) as Map<String, dynamic>;
+        return Room.fromJson(json);
+      }
+    } catch (_) {}
+
+    try {
       final simpleRes = await client
           .from('rooms')
           .select('*, room_teams(*)')
-          .eq('code', code.toUpperCase())
+          .eq('code', normalizedCode)
           .maybeSingle();
       if (simpleRes != null) {
         return Room.fromJson(simpleRes);
       }
-    }
+    } catch (_) {}
     return null;
   }
 
   Future<RoomTeam?> joinRoom({
     required String code,
     required String teamName,
+    Room? prefetchedRoom,
   }) async {
     final user = currentUser;
     if (user == null) throw Exception('Must be logged in to join a room');
 
-    final room = await getRoomByCode(code);
+    final normalizedCode = code.trim().toUpperCase();
+    final room = prefetchedRoom ?? await getRoomByCode(normalizedCode);
     if (room == null) throw Exception('Room not found');
-    if (room.status != 'waiting') throw Exception('Auction has already begun');
 
-    // Check if already in room
     final existing = room.teams.where((t) => t.userId == user.id).firstOrNull;
     if (existing != null) return existing;
 
-    if (room.teams.length >= 10) throw Exception('Room is full (max 10 teams)');
+    final token = client.auth.currentSession?.accessToken;
+    if (token != null && token.isNotEmpty) {
+      try {
+        final uri = Uri.parse('${AuctionModes.apiBaseUrl}/api/rooms/${Uri.encodeComponent(normalizedCode)}/join');
+        final res = await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'userId': user.id,
+                'teamName': teamName,
+              }),
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          if (body['team'] is Map) {
+            return RoomTeam.fromJson(Map<String, dynamic>.from(body['team'] as Map));
+          }
+          // Already in room or succeeded without returning team row
+          final refreshed = await getRoomByCode(normalizedCode);
+          return refreshed?.teams.where((t) => t.userId == user.id).firstOrNull;
+        }
+        final errBody = jsonDecode(res.body) as Map<String, dynamic>;
+        throw Exception(errBody['error']?.toString() ?? 'Failed to join room');
+      } catch (e) {
+        if (e.toString().contains('Room full') ||
+            e.toString().contains('Failed to join')) {
+          rethrow;
+        }
+        debugPrint('API joinRoom fallback to Supabase: $e');
+      }
+    }
+
+    if (room.teams.length >= room.maxTeams) {
+      throw Exception('Room is full (max ${room.maxTeams} teams)');
+    }
 
     final teamData = {
       'room_id': room.id,
@@ -339,24 +456,30 @@ class SupabaseService {
   // ── Players & Auction Lots ────────────────────────────────────────
 
   Future<List<Player>> getPlayers(String sport) async {
-    final res = await client
-        .from('players')
+    final mode = AuctionModes.getMode(sport);
+    var query = client
+        .from(mode.playerTable)
         .select('*')
-        .eq('sport', sport)
         .eq('is_active', true);
+    if (mode.filterBySport) {
+      query = query.eq('sport', sport);
+    }
+    final res = await query;
     return (res as List).map((p) => Player.fromJson(p as Map<String, dynamic>)).toList();
   }
 
-  Future<List<AuctionLot>> getRoomLots(String roomId) async {
+  Future<List<AuctionLot>> getRoomLots(String roomId, {String sport = 'ipl'}) async {
+    final mode = AuctionModes.getMode(sport);
     final res = await client
         .from('auction_lots')
-        .select('*, player:players(*)')
+        .select('*, ${mode.playerEmbed}')
         .eq('room_id', roomId)
         .order('lot_number', ascending: true);
     return (res as List).map((l) => AuctionLot.fromJson(l as Map<String, dynamic>)).toList();
   }
 
   Future<void> initializeAuctionLots(Room room) async {
+    final mode = AuctionModes.getMode(room.sport);
     final players = await getPlayers(room.sport);
     List<Player> ordered = List.from(players);
 
@@ -380,7 +503,7 @@ class SupabaseService {
     for (int i = 0; i < ordered.length; i++) {
       lots.add({
         'room_id': room.id,
-        'player_id': ordered[i].id,
+        mode.playerFkColumn: ordered[i].id,
         'lot_number': i + 1,
         'status': 'pending',
         'base_price_lakhs': ordered[i].basePriceLakhs,
@@ -438,14 +561,19 @@ class SupabaseService {
       'sold_at': DateTime.now().toIso8601String(),
     }).eq('id', lot.id);
 
-    // 2. Insert squad pick
-    await client.from('squad_picks').insert({
+    // 2. Insert squad pick (respects normal players vs ipl_legends_players FK)
+    final pickRow = <String, dynamic>{
       'room_id': roomId,
       'team_id': team.id,
-      'player_id': lot.playerId,
       'lot_id': lot.id,
       'price_paid_lakhs': finalPriceLakhs,
-    });
+    };
+    if (lot.legendPlayerId != null) {
+      pickRow['legend_player_id'] = lot.legendPlayerId;
+    } else {
+      pickRow['player_id'] = lot.playerId;
+    }
+    await client.from('squad_picks').insert(pickRow);
 
     // 3. Update team stats
     final newPurse = max(0, team.purseRemainingLakhs - finalPriceLakhs);

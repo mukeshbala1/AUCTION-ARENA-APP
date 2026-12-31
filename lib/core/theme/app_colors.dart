@@ -1,22 +1,28 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  // Backgrounds
+  // Backgrounds (matching web tailwind.config.js & index.css)
   static const Color background = Color(0xFF07070E);
-  static const Color surface = Color(0xFF131321);
-  static const Color surfaceLight = Color(0xFF1A1A2E);
-  static const Color surfaceCard = Color(0xFF161626);
+  static const Color backgroundEmber = Color(0xFF0A0500);
+  static const Color surface = Color(0xFF0E0E1A);
+  static const Color surfaceCard = Color(0xFF13131F);
+  static const Color surfaceLight = Color(0xFF1A1A2A);
 
-  // Accents
+  // Ember Fire + Gold Accents (exact web tokens)
+  static const Color ember = Color(0xFFFF5A00);
+  static const Color emberDim = Color(0xFFCC4800);
+  static const Color amber = Color(0xFFF59E0B);
   static const Color gold = Color(0xFFF2A623);
+  static const Color legendsGold = Color(0xFFF5C451);
   static const Color goldDark = Color(0xFFBA7517);
   static const Color goldGlow = Color(0x33F2A623);
-  
+
   static const Color coral = Color(0xFFD85A30);
   static const Color coralLight = Color(0xFFF07050);
-  
+
   static const Color green = Color(0xFF4CAF7D);
   static const Color greenLight = Color(0xFF6DCFA0);
+  static const Color emerald = Color(0xFF10B981);
 
   static const Color blue = Color(0xFF6495ED);
   static const Color blueLight = Color(0xFF8ABCE8);
@@ -28,12 +34,13 @@ class AppColors {
 
   // Text
   static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFFB8B6AE);
+  static const Color textSecondary = Color(0xFFA1A1AA);
   static const Color textMuted = Color(0xFF7A7870);
 
   // Borders & Dividers
   static const Color border = Color(0x14FFFFFF);
   static const Color borderLight = Color(0x24FFFFFF);
+  static const Color borderEmber = Color(0x33FF5A00);
   static const Color borderGold = Color(0x4DF2A623);
 
   // Team Colors

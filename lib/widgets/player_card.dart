@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../core/theme/app_colors.dart';
 import '../core/utils/formatters.dart';
 import '../models/player.dart';
+import 'player_avatar.dart';
 
 class PlayerCard extends StatefulWidget {
   final Player? player;
@@ -61,7 +62,8 @@ class _PlayerCardState extends State<PlayerCard> {
     final roleColor = AppColors.getRoleColor(player.role);
     final flag = AppColors.getCountryFlag(player.country);
 
-    final tabs = widget.sport == 'ipl'
+    final isCricket = widget.sport == 'ipl' || widget.sport == 'ipl_legends';
+    final tabs = isCricket
         ? [
             {'key': 'last_ipl', 'label': 'LAST IPL'},
             {'key': 'total_ipl', 'label': 'IPL CAREER'},
@@ -82,7 +84,7 @@ class _PlayerCardState extends State<PlayerCard> {
             : player.statsTotalT20;
 
     // Complete stats list matching web frontend
-    final statFields = widget.sport == 'ipl'
+    final statFields = isCricket
         ? [
             {'key': 'matches', 'label': 'M'},
             {'key': 'runs', 'label': 'RUNS'},
@@ -159,12 +161,8 @@ class _PlayerCardState extends State<PlayerCard> {
             clipBehavior: Clip.none,
             children: [
               Container(
-                width: widget.compact ? 76 : 92,
-                height: widget.compact ? 76 : 92,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppColors.surfaceLight,
-                  border: Border.all(color: roleColor.withOpacity(0.7), width: 3),
                   boxShadow: [
                     BoxShadow(
                       color: roleColor.withOpacity(0.3),
@@ -173,14 +171,11 @@ class _PlayerCardState extends State<PlayerCard> {
                     ),
                   ],
                 ),
-                child: ClipOval(
-                  child: player.photoUrl != null && player.photoUrl!.isNotEmpty
-                      ? Image.network(
-                          player.photoUrl!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _buildAvatarPlaceholder(),
-                        )
-                      : _buildAvatarPlaceholder(),
+                child: PlayerAvatar(
+                  player: player,
+                  size: widget.compact ? 76 : 92,
+                  border: Border.all(color: roleColor.withOpacity(0.7), width: 3),
+                  fallback: _buildAvatarPlaceholder(),
                 ),
               ),
               Positioned(

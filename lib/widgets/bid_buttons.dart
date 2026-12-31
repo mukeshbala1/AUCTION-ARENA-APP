@@ -14,6 +14,8 @@ class BidButtons extends StatefulWidget {
   final bool isLeading;
   final bool isSkipped;
   final bool isPaused;
+  final bool isBidPending;
+  final bool isReconciling;
   final int skipCount;
   final int teamCount;
   final Function(int increment) onPlaceBid;
@@ -29,6 +31,8 @@ class BidButtons extends StatefulWidget {
     required this.isLeading,
     required this.isSkipped,
     required this.isPaused,
+    this.isBidPending = false,
+    this.isReconciling = false,
     required this.skipCount,
     required this.teamCount,
     required this.onPlaceBid,
@@ -79,20 +83,22 @@ class _BidButtonsState extends State<BidButtons> {
 
     String? warningMsg;
     if (squadFull) {
-      warningMsg = 'Squad Limit Reached ($squadFull/${widget.squadLimit})';
+      warningMsg = 'Squad Limit Reached (${team.squadCount}/${widget.squadLimit})';
     } else if (overseasFull) {
       warningMsg = 'Overseas Cap Reached';
     } else if (purseInsuff) {
       warningMsg = 'Insufficient Funds in Purse';
     }
 
+    final busy = widget.isBidPending || widget.isReconciling;
     final canBid = team != null &&
         !widget.isSkipped &&
         !widget.isLeading &&
         !squadFull &&
         !overseasFull &&
         !purseInsuff &&
-        !widget.isPaused;
+        !widget.isPaused &&
+        !busy;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -139,14 +145,37 @@ class _BidButtonsState extends State<BidButtons> {
               elevation: canBid ? 8 : 0,
               shadowColor: AppColors.gold.withOpacity(0.4),
             ),
-            child: Text(
-              widget.isLeading ? 'YOU ARE LEADING BID' : '+ ₹25 LAKHS',
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.0,
-              ),
-            ),
+            child: busy
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        widget.isReconciling ? 'SYNCING STATE...' : 'PLACING BID...',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    widget.isLeading ? 'YOU ARE LEADING BID' : '+ ₹25 LAKHS',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
           ),
         ),
         const SizedBox(height: 8),

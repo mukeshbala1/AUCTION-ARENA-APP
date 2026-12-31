@@ -4,7 +4,7 @@ import 'app_colors.dart';
 
 class AppTheme {
   static ThemeData get darkTheme {
-    final baseTextTheme = GoogleFonts.interTextTheme(ThemeData.dark().textTheme);
+    final baseTextTheme = GoogleFonts.dmSansTextTheme(ThemeData.dark().textTheme);
 
     return ThemeData(
       brightness: Brightness.dark,
@@ -12,8 +12,8 @@ class AppTheme {
       primaryColor: AppColors.gold,
       colorScheme: const ColorScheme.dark(
         primary: AppColors.gold,
-        secondary: AppColors.coral,
-        surface: AppColors.surface,
+        secondary: AppColors.ember,
+        surface: AppColors.surfaceCard,
         error: AppColors.red,
         onPrimary: AppColors.background,
         onSurface: AppColors.textPrimary,
@@ -55,19 +55,19 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface,
+        fillColor: Colors.white.withOpacity(0.025),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: AppColors.border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: AppColors.border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.gold, width: 1.5),
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.ember, width: 1.4),
         ),
         hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13),
       ),
@@ -79,15 +79,29 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: GoogleFonts.inter(
-            fontWeight: FontWeight.bold,
+          textStyle: GoogleFonts.dmSans(
+            fontWeight: FontWeight.w700,
             fontSize: 14,
-            letterSpacing: 0.5,
+            letterSpacing: 0.4,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: AppColors.borderLight),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: GoogleFonts.dmSans(
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
           ),
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.surface,
+        color: AppColors.surfaceCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: AppColors.border),

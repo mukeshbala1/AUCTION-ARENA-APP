@@ -77,13 +77,13 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 height: 90,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppColors.surface,
-                  border: Border.all(color: AppColors.gold, width: 2),
+                  color: AppColors.surfaceCard,
+                  border: Border.all(color: AppColors.ember, width: 2),
                   boxShadow: [
                     BoxShadow(
-                      color: AppColors.gold.withOpacity(0.3),
-                      blurRadius: 30,
-                      spreadRadius: 2,
+                      color: AppColors.ember.withOpacity(0.35),
+                      blurRadius: 32,
+                      spreadRadius: 3,
                     ),
                   ],
                 ),
@@ -97,17 +97,17 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               text: TextSpan(
                 text: 'AUCTION ',
                 style: GoogleFonts.bebasNeue(
-                  color: AppColors.gold,
+                  color: Colors.white,
                   fontSize: 38,
-                  letterSpacing: 3.0,
+                  letterSpacing: 3.5,
                 ),
                 children: [
                   TextSpan(
                     text: 'ARENA',
                     style: GoogleFonts.bebasNeue(
-                      color: Colors.white,
+                      color: AppColors.ember,
                       fontSize: 38,
-                      letterSpacing: 3.0,
+                      letterSpacing: 3.5,
                     ),
                   ),
                 ],
@@ -116,7 +116,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
             const SizedBox(height: 8),
             Text(
               'LIVE MULTIPLAYER SPORTS AUCTIONS',
-              style: GoogleFonts.spaceMono(
+              style: GoogleFonts.jetBrainsMono(
                 color: AppColors.textMuted,
                 fontSize: 10,
                 letterSpacing: 2.0,
@@ -129,7 +129,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               height: 24,
               child: CircularProgressIndicator(
                 strokeWidth: 2.5,
-                valueColor: AlwaysStoppedAnimation<Color>(AppColors.gold),
+                valueColor: AlwaysStoppedAnimation<Color>(AppColors.ember),
               ),
             ),
           ],

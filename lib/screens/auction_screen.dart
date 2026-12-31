@@ -51,6 +51,10 @@ class _AuctionScreenState extends State<AuctionScreen> {
   bool _isPaused = false;
   bool _isSkipped = false;
   final Set<String> _skipsForCurrentLot = {};
+  int _stateVersion = 0;
+  bool _isBidPending = false;
+  bool _isReconciling = false;
+  int _bidSeq = 0;
 
   int _soldCount = 0;
   int _unsoldCount = 0;
@@ -80,6 +84,7 @@ class _AuctionScreenState extends State<AuctionScreen> {
     _socket.off('auction:unsold');
     _socket.off('auction:paused');
     _socket.off('auction:resumed');
+    _socket.off('auction:error');
     _socket.off('auction:is_unsold_round');
     _socket.off('auction:phase');
     _socket.off('lobby:teams');
@@ -127,7 +132,7 @@ class _AuctionScreenState extends State<AuctionScreen> {
     // Load lots directly from Supabase so active player and stats display immediately
     List<AuctionLot> lots = [];
     try {
-      lots = await SupabaseService().getRoomLots(room.id);
+      lots = await SupabaseService().getRoomLots(room.id, sport: room.sport);
     } catch (_) {}
 
     final activeLot = lots.where((l) => l.status == 'active').firstOrNull;
@@ -161,6 +166,18 @@ class _AuctionScreenState extends State<AuctionScreen> {
         _currentBidLakhs = activeLot.basePriceLakhs;
       }
     });
+
+    // Immediately pull authoritative live bid/leader/stateVersion on mid-auction rejoin
+    if (room.status == 'active' ||
+        room.status == 'paused' ||
+        room.status == 'unsold_round') {
+      final syncRes = await _socket.syncAuctionState(widget.roomCode);
+      if (mounted && syncRes != null && syncRes['state'] is Map) {
+        _applyAuthoritativeSnapshot(
+          Map<String, dynamic>.from(syncRes['state'] as Map),
+        );
+      }
+    }
   }
 
   // ── Socket Setup ──────────────────────────────────────────────────────
@@ -181,23 +198,57 @@ class _AuctionScreenState extends State<AuctionScreen> {
       });
       final player = playerMap != null ? Player.fromJson(playerMap) : lot.player;
       final isPaused = data['isPaused'] == true;
-      final serverSeconds = (data['seconds'] as num?)?.toInt() ?? 15;
+      final serverSeconds = (data['seconds'] as num?)?.toInt() ??
+          (data['timerSeconds'] as num?)?.toInt() ??
+          15;
+      final incomingVersion = (data['stateVersion'] as num?)?.toInt();
+      final incomingLeaderId =
+          data['currentLeaderId']?.toString() ?? data['teamId']?.toString();
+      final incomingLeaderName =
+          data['currentLeaderName']?.toString() ?? data['teamName']?.toString();
+      final incomingBid =
+          (data['currentBidLakhs'] as num?)?.toInt() ??
+          (data['basePriceLakhs'] as num?)?.toInt() ??
+          lot.basePriceLakhs;
+
+      if (incomingVersion != null &&
+          lot.id == _activeLot?.id &&
+          incomingVersion < _stateVersion) {
+        return;
+      }
 
       if (mounted) {
+        final isNewLot = lot.id != _activeLot?.id;
+        final myTeamId = _teams
+            .where((t) => t.userId == SupabaseService().currentUser?.id)
+            .firstOrNull
+            ?.id;
+        final skippedRaw = data['skippedTeamIds'];
+        final skippedList = skippedRaw is List
+            ? skippedRaw.map((e) => e.toString()).toSet()
+            : <String>{};
+
         setState(() {
           _activeLot = lot;
           _currentPlayer = player;
           _lotNumber = (data['lotNumber'] as num?)?.toInt() ?? _lotNumber + 1;
           _totalLots = (data['totalLots'] as num?)?.toInt() ?? _totalLots;
-          _currentBidLakhs = (data['basePriceLakhs'] as num?)?.toInt() ?? lot.basePriceLakhs;
+          _currentBidLakhs = incomingBid;
           _soldCount = (data['soldCount'] as num?)?.toInt() ?? _soldCount;
           _unsoldCount = (data['unsoldCount'] as num?)?.toInt() ?? _unsoldCount;
-          _leaderTeamId = null;
-          _leaderTeamName = null;
-          _bidHistory.clear();
+          _leaderTeamId = incomingLeaderId;
+          _leaderTeamName = incomingLeaderName;
+          if (incomingVersion != null) _stateVersion = incomingVersion;
+          if (isNewLot) {
+            _bidHistory.clear();
+            _isBidPending = false;
+            _isReconciling = false;
+          }
           _secondsRemaining = serverSeconds;
-          _isSkipped = false;
-          _skipsForCurrentLot.clear();
+          _skipsForCurrentLot
+            ..clear()
+            ..addAll(skippedList);
+          _isSkipped = myTeamId != null && _skipsForCurrentLot.contains(myTeamId);
           if (data.containsKey('isPaused')) {
             _isPaused = isPaused;
           }
@@ -205,7 +256,7 @@ class _AuctionScreenState extends State<AuctionScreen> {
         _localTimer?.cancel();
         if (!_isPaused) {
           _startLocalTimer();
-          if (player != null) {
+          if (isNewLot && player != null) {
             SoundAnnouncer().announcePlayer(player, _lotNumber, _totalLots);
           }
         }
@@ -235,12 +286,22 @@ class _AuctionScreenState extends State<AuctionScreen> {
       final teamId = data['teamId']?.toString();
       final teamName = data['teamName']?.toString();
       final amount = (data['amountLakhs'] as num?)?.toInt() ?? 0;
+      final incomingVersion = (data['stateVersion'] as num?)?.toInt();
 
-      if (amount > _currentBidLakhs) {
+      if (incomingVersion != null && incomingVersion < _stateVersion) {
+        return;
+      }
+
+      if (amount > _currentBidLakhs ||
+          (incomingVersion != null && incomingVersion > _stateVersion)) {
         setState(() {
           _currentBidLakhs = amount;
           _leaderTeamId = teamId;
           _leaderTeamName = teamName;
+          if (incomingVersion != null) _stateVersion = incomingVersion;
+          _isBidPending = false;
+          _isReconciling = false;
+          if (teamId != null) _skipsForCurrentLot.remove(teamId);
           _bidHistory.insert(
             0,
             Bid(
@@ -358,18 +419,43 @@ class _AuctionScreenState extends State<AuctionScreen> {
       }
     });
 
-    // ── paused / resumed ──
-    _socket.on('auction:paused', (_) {
+    // ── paused / resumed / error ──
+    _socket.on('auction:paused', (data) {
       if (!mounted) return;
       _localTimer?.cancel();
-      setState(() => _isPaused = true);
+      setState(() {
+        _isPaused = true;
+        _isBidPending = false;
+        if (data is Map && data['stateVersion'] is num) {
+          _stateVersion = (data['stateVersion'] as num).toInt();
+        }
+      });
       SoundAnnouncer().stop();
     });
 
-    _socket.on('auction:resumed', (_) {
+    _socket.on('auction:resumed', (data) {
       if (!mounted) return;
-      setState(() => _isPaused = false);
+      setState(() {
+        _isPaused = false;
+        if (data is Map && data['stateVersion'] is num) {
+          _stateVersion = (data['stateVersion'] as num).toInt();
+        }
+      });
       _startLocalTimer();
+    });
+
+    _socket.on('auction:error', (data) {
+      if (!mounted) return;
+      final msg = data is Map
+          ? (data['message']?.toString() ?? 'Auction error occurred')
+          : 'Auction error occurred';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: Colors.redAccent.shade700,
+          duration: const Duration(seconds: 3),
+        ),
+      );
     });
 
     // ── unsold round flag ──
@@ -434,9 +520,50 @@ class _AuctionScreenState extends State<AuctionScreen> {
     }
   }
 
-  // ── Actions → Socket ───────────────────────────────────────────────────
+  // ── Actions → Authoritative Socket Ack ───────────────────────────────
+
+  void _applyAuthoritativeSnapshot(Map<String, dynamic> snapshot) {
+    final incomingVersion = (snapshot['stateVersion'] as num?)?.toInt();
+    if (incomingVersion != null && incomingVersion < _stateVersion) return;
+
+    final userId = SupabaseService().currentUser?.id;
+    final myTeamId = _teams.where((t) => t.userId == userId).firstOrNull?.id;
+    final skippedRaw = snapshot['skippedTeamIds'];
+    final skipped = skippedRaw is List
+        ? skippedRaw.map((e) => e.toString()).toSet()
+        : null;
+
+    setState(() {
+      if (incomingVersion != null) _stateVersion = incomingVersion;
+      if (snapshot['paused'] is bool) _isPaused = snapshot['paused'] as bool;
+      if (snapshot['soldCount'] is num) _soldCount = (snapshot['soldCount'] as num).toInt();
+      if (snapshot['unsoldCount'] is num) _unsoldCount = (snapshot['unsoldCount'] as num).toInt();
+      if (snapshot['totalLots'] is num && (snapshot['totalLots'] as num).toInt() > 0) {
+        _totalLots = (snapshot['totalLots'] as num).toInt();
+      }
+      if (snapshot['currentBidLakhs'] is num) {
+        _currentBidLakhs = (snapshot['currentBidLakhs'] as num).toInt();
+      }
+      if (snapshot.containsKey('teamId')) {
+        _leaderTeamId = snapshot['teamId']?.toString();
+      }
+      if (snapshot.containsKey('teamName')) {
+        _leaderTeamName = snapshot['teamName']?.toString();
+      }
+      if (snapshot['timerSeconds'] is num) {
+        _secondsRemaining = (snapshot['timerSeconds'] as num).toInt();
+      }
+      if (skipped != null) {
+        _skipsForCurrentLot
+          ..clear()
+          ..addAll(skipped);
+        _isSkipped = myTeamId != null && _skipsForCurrentLot.contains(myTeamId);
+      }
+    });
+  }
 
   Future<void> _placeBid(int increment) async {
+    if (_isBidPending || _isReconciling) return;
     final user = SupabaseService().currentUser;
     if (user == null || _activeLot == null) return;
 
@@ -446,11 +573,58 @@ class _AuctionScreenState extends State<AuctionScreen> {
     final nextBid = _currentBidLakhs + increment;
     if (myTeam.purseRemainingLakhs < nextBid) return;
 
-    await _socket.placeBid(
+    final requestId = 'mob-${myTeam.id}-${DateTime.now().millisecondsSinceEpoch}-${++_bidSeq}';
+    setState(() => _isBidPending = true);
+
+    final res = await _socket.placeBid(
       roomCode: widget.roomCode,
       lotId: _activeLot!.id,
       teamId: myTeam.id,
       amountLakhs: nextBid,
+      incrementLakhs: increment,
+      expectedVersion: _stateVersion > 0 ? _stateVersion : null,
+      requestId: requestId,
+    );
+
+    if (!mounted) return;
+
+    if (res != null && res['state'] is Map) {
+      _applyAuthoritativeSnapshot(Map<String, dynamic>.from(res['state'] as Map));
+    }
+
+    final ok = res?['ok'] == true;
+    final code = res?['code']?.toString();
+
+    if (ok) {
+      setState(() => _isBidPending = false);
+      return;
+    }
+
+    if (code == 'ACK_TIMEOUT') {
+      setState(() {
+        _isBidPending = false;
+        _isReconciling = true;
+      });
+      final syncRes = await _socket.syncAuctionState(widget.roomCode);
+      if (mounted) {
+        if (syncRes != null && syncRes['state'] is Map) {
+          _applyAuthoritativeSnapshot(
+            Map<String, dynamic>.from(syncRes['state'] as Map),
+          );
+        }
+        setState(() => _isReconciling = false);
+      }
+      return;
+    }
+
+    setState(() => _isBidPending = false);
+    final msg = res?['message']?.toString() ?? 'Bid rejected. Please try again.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: Colors.redAccent.shade700,
+        duration: const Duration(seconds: 2),
+      ),
     );
   }
 
@@ -741,6 +915,8 @@ class _AuctionScreenState extends State<AuctionScreen> {
             isLeading: isLeading,
             isSkipped: _isSkipped,
             isPaused: _isPaused,
+            isBidPending: _isBidPending,
+            isReconciling: _isReconciling,
             skipCount: _skipsForCurrentLot.length,
             teamCount: _teams.length,
             onPlaceBid: _placeBid,

@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:share_plus/share_plus.dart';
+import '../core/config/auction_modes.dart';
 import '../core/theme/app_colors.dart';
+import '../core/utils/room_share.dart';
 import '../models/room.dart';
 import '../models/room_team.dart';
 import '../services/socket_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/app_header.dart';
+import '../widgets/app_footer.dart';
 import 'auction_screen.dart';
 
 class LobbyScreen extends StatefulWidget {
@@ -39,6 +43,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
     _socket.off('lobby:teams');
     _socket.off('lobby:ready');
     _socket.off('auction:started');
+    _socket.off('auction:error');
     if (!_isNavigatingToAuction) {
       _socket.leaveRoom(widget.roomCode);
     }
@@ -99,6 +104,20 @@ class _LobbyScreenState extends State<LobbyScreen> {
       );
     });
 
+    // Authoritative server error (e.g., failed lot insert / mode mismatch)
+    _socket.on('auction:error', (data) {
+      if (!mounted) return;
+      final msg = data is Map ? (data['message']?.toString() ?? 'Auction error') : 'Auction error';
+      setState(() => _isStarting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: Colors.redAccent.shade700,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    });
+
     // Join the room socket channel
     _socket.joinRoom(widget.roomCode, page: 'lobby');
   }
@@ -149,11 +168,124 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
+  void _showShareInviteSheet() {
+    final inviteUrl = RoomShareHelper.buildInviteUrl(widget.roomCode);
+    final plainMessage = RoomShareHelper.buildInviteMessage(
+      roomCode: widget.roomCode,
+      sport: _room?.sport,
+      roomName: _room?.roomName,
+      inviteUrl: inviteUrl,
+    );
+    final whatsappMessage = RoomShareHelper.buildInviteMessage(
+      roomCode: widget.roomCode,
+      sport: _room?.sport,
+      roomName: _room?.roomName,
+      inviteUrl: inviteUrl,
+      whatsappFormat: true,
+    );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Text(
+              'INVITE FRIENDS',
+              style: GoogleFonts.bebasNeue(
+                fontSize: 24,
+                letterSpacing: 1.5,
+                color: AppColors.gold,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              inviteUrl,
+              style: GoogleFonts.spaceMono(fontSize: 10, color: AppColors.textMuted),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                SharePlus.instance.share(
+                  ShareParams(
+                    text: whatsappMessage,
+                    subject: RoomShareHelper.buildEmailSubject(widget.roomCode),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.share_rounded, size: 18),
+              label: const Text('SHARE INVITE MESSAGE'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: inviteUrl));
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Invite link copied!')),
+                );
+              },
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: const Text('COPY INVITE LINK'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.gold,
+                side: BorderSide(color: AppColors.gold.withOpacity(0.4)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: plainMessage));
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Full invite message copied!')),
+                );
+              },
+              icon: const Icon(Icons.copy_all_rounded, size: 16),
+              label: const Text('COPY FULL INVITE MESSAGE'),
+              style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showEditSettingsDialog() {
     if (_room == null) return;
-    double purseCr = _room!.purseLakhs / 100.0;
-    double squad = _room!.squadLimit.toDouble();
-    double overseas = _room!.maxOverseas.toDouble();
+    final mode = AuctionModes.getMode(_room!.sport);
+    double purseCr = (_room!.purseLakhs / 100.0).clamp(
+      mode.minPurseLakhs / 100.0,
+      mode.maxPurseLakhs / 100.0,
+    );
+    double squad = _room!.squadLimit.toDouble().clamp(
+      mode.minSquadLimit.toDouble(),
+      mode.maxSquadLimit.toDouble(),
+    );
+    double overseas = _room!.maxOverseas.toDouble().clamp(
+      mode.minMaxOverseas.toDouble(),
+      mode.maxMaxOverseas.toDouble(),
+    );
 
     showDialog(
       context: context,
@@ -171,14 +303,15 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Purse', style: TextStyle(fontSize: 12)),
-                  Text('${purseCr.toInt()} Cr', style: GoogleFonts.spaceMono(color: AppColors.gold)),
+                  Text('${purseCr.round()} Cr',
+                      style: GoogleFonts.spaceMono(color: AppColors.gold)),
                 ],
               ),
               Slider(
                 value: purseCr,
-                min: 50,
-                max: 200,
-                divisions: 15,
+                min: mode.minPurseLakhs / 100.0,
+                max: mode.maxPurseLakhs / 100.0,
+                divisions: ((mode.maxPurseLakhs - mode.minPurseLakhs) ~/ 500),
                 activeColor: AppColors.gold,
                 onChanged: (val) => setDlgState(() => purseCr = val),
               ),
@@ -186,32 +319,68 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Squad Limit', style: TextStyle(fontSize: 12)),
-                  Text('${squad.toInt()} Players', style: GoogleFonts.spaceMono(color: AppColors.gold)),
+                  Text('${squad.round()} Players',
+                      style: GoogleFonts.spaceMono(color: AppColors.gold)),
                 ],
               ),
-              Slider(
-                value: squad,
-                min: 15,
-                max: 30,
-                divisions: 15,
-                activeColor: AppColors.gold,
-                onChanged: (val) => setDlgState(() => squad = val),
-              ),
+              if (mode.allowedSquadLimits != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    children: mode.allowedSquadLimits!
+                        .map((n) => ChoiceChip(
+                              label: Text('$n', style: const TextStyle(fontSize: 11)),
+                              selected: squad.round() == n,
+                              selectedColor: AppColors.gold,
+                              onSelected: (_) =>
+                                  setDlgState(() => squad = n.toDouble()),
+                            ))
+                        .toList(),
+                  ),
+                )
+              else
+                Slider(
+                  value: squad,
+                  min: mode.minSquadLimit.toDouble(),
+                  max: mode.maxSquadLimit.toDouble(),
+                  divisions: mode.maxSquadLimit - mode.minSquadLimit,
+                  activeColor: AppColors.gold,
+                  onChanged: (val) => setDlgState(() => squad = val),
+                ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Overseas Quota', style: TextStyle(fontSize: 12)),
-                  Text('${overseas.toInt()} Overseas', style: GoogleFonts.spaceMono(color: AppColors.gold)),
+                  Text('${overseas.round()} Overseas',
+                      style: GoogleFonts.spaceMono(color: AppColors.gold)),
                 ],
               ),
-              Slider(
-                value: overseas,
-                min: 4,
-                max: 10,
-                divisions: 6,
-                activeColor: AppColors.gold,
-                onChanged: (val) => setDlgState(() => overseas = val),
-              ),
+              if (mode.allowedMaxOverseas != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    children: mode.allowedMaxOverseas!
+                        .map((n) => ChoiceChip(
+                              label: Text('$n', style: const TextStyle(fontSize: 11)),
+                              selected: overseas.round() == n,
+                              selectedColor: AppColors.gold,
+                              onSelected: (_) =>
+                                  setDlgState(() => overseas = n.toDouble()),
+                            ))
+                        .toList(),
+                  ),
+                )
+              else
+                Slider(
+                  value: overseas,
+                  min: mode.minMaxOverseas.toDouble(),
+                  max: mode.maxMaxOverseas.toDouble(),
+                  divisions: mode.maxMaxOverseas - mode.minMaxOverseas,
+                  activeColor: AppColors.gold,
+                  onChanged: (val) => setDlgState(() => overseas = val),
+                ),
             ],
           ),
           actions: [
@@ -321,9 +490,28 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          const Text(
-                            'Share this code with up to 10 friends to join the auction',
-                            style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                          Text(
+                            'Share this code with up to ${_room?.maxTeams ?? 10} friends to join the auction',
+                            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton.icon(
+                              onPressed: _showShareInviteSheet,
+                              icon: const Icon(Icons.share_rounded, size: 15),
+                              label: const Text(
+                                'INVITE FRIENDS / SHARE LINK',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.gold,
+                                side: BorderSide(color: AppColors.gold.withOpacity(0.45)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
                           ),
                           const SizedBox(height: 14),
 
@@ -334,7 +522,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             alignment: WrapAlignment.center,
                             children: [
                               _buildPill(
-                                '🏏 ${_room?.sport.toUpperCase() ?? "IPL"}',
+                                '${AuctionModes.getMode(_room?.sport).icon} ${AuctionModes.getMode(_room?.sport).tag}',
                                 AppColors.gold,
                               ),
                               _buildPill(
@@ -361,7 +549,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'TEAMS IN LOBBY (${_teams.length}/10)',
+                          'TEAMS IN LOBBY (${_teams.length}/${_room?.maxTeams ?? 10})',
                           style: GoogleFonts.spaceMono(
                             fontSize: 11,
                             letterSpacing: 2.0,
@@ -572,6 +760,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           ],
                         ),
                       ),
+                    const AppFooter(),
                   ],
                 ),
               ),

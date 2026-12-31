@@ -2,16 +2,17 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/config/auction_modes.dart';
 
-/// Singleton Socket.IO service that mirrors frontend/src/lib/socket.js.
-/// Connects to the Render backend (https://auctionarena-org.onrender.com)
-/// which runs as the authoritative auction server with service-role Supabase access.
+/// Singleton Socket.IO service matching frontend/src/lib/socket.js and
+/// the authoritative bidding protocol in AUCTION-ARENA/backend/index.js.
 class SocketService {
   static final SocketService _instance = SocketService._internal();
   factory SocketService() => _instance;
   SocketService._internal();
 
-  static const String _serverUrl = 'https://auctionarena-org.onrender.com';
+  static const String _serverUrl = AuctionModes.apiBaseUrl;
+  static const Duration _ackTimeout = Duration(seconds: 6);
 
   io.Socket? _socket;
   String? _currentRoomCode;
@@ -132,25 +133,90 @@ class SocketService {
     });
   }
 
-  // ── Bidding ────────────────────────────────────────────────────────────
+  // ── Bidding (Authoritative v2 protocol with ack) ───────────────────────
 
-  Future<void> placeBid({
+  Future<Map<String, dynamic>?> placeBid({
     required String roomCode,
     required String lotId,
     required String teamId,
     required int amountLakhs,
+    int? incrementLakhs,
+    int? expectedVersion,
+    String? requestId,
   }) async {
     final token = await _getToken();
     final userId = currentUserId;
-    if (token == null) return;
-    socket.emit('bid:place', {
+    if (token == null) {
+      return {'ok': false, 'code': 'UNAUTHORIZED', 'message': 'Authentication required.'};
+    }
+
+    final payload = <String, dynamic>{
       'roomCode': roomCode,
       'lotId': lotId,
       'teamId': teamId,
       'amountLakhs': amountLakhs,
       'userId': userId,
       'token': token,
-    });
+      'incrementLakhs': ?incrementLakhs,
+      'expectedVersion': ?expectedVersion,
+      'requestId': ?requestId,
+    };
+
+    final completer = Completer<Map<String, dynamic>?>();
+    try {
+      socket.emitWithAck('bid:place', payload, ack: (res) {
+        if (!completer.isCompleted) {
+          if (res is Map) {
+            completer.complete(Map<String, dynamic>.from(res));
+          } else {
+            completer.complete(null);
+          }
+        }
+      });
+    } catch (e) {
+      if (!completer.isCompleted) {
+        completer.complete({
+          'ok': false,
+          'code': 'SOCKET_ERROR',
+          'message': 'Could not send bid: $e',
+        });
+      }
+    }
+
+    return completer.future.timeout(
+      _ackTimeout,
+      onTimeout: () => {
+        'ok': false,
+        'code': 'ACK_TIMEOUT',
+        'message': 'Bid confirmation timed out. Syncing live state...',
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>?> syncAuctionState(String roomCode) async {
+    final token = await _getToken();
+    final userId = currentUserId;
+    if (token == null || userId == null) return null;
+
+    final completer = Completer<Map<String, dynamic>?>();
+    try {
+      socket.emitWithAck(
+        'auction:sync_request',
+        {'roomCode': roomCode, 'userId': userId, 'token': token},
+        ack: (res) {
+          if (!completer.isCompleted) {
+            if (res is Map) {
+              completer.complete(Map<String, dynamic>.from(res));
+            } else {
+              completer.complete(null);
+            }
+          }
+        },
+      );
+    } catch (_) {
+      if (!completer.isCompleted) completer.complete(null);
+    }
+    return completer.future.timeout(_ackTimeout, onTimeout: () => null);
   }
 
   Future<void> skipLot({
@@ -259,6 +325,7 @@ class SocketService {
       'auction:phase',
       'auction:paused',
       'auction:resumed',
+      'auction:error',
       'auction:is_unsold_round',
       'unsold:team_done',
       'unsold:start_auction',

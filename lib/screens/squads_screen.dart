@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../core/config/auction_modes.dart';
 import '../core/theme/app_colors.dart';
 import '../core/utils/formatters.dart';
 import '../models/room.dart';
 import '../services/supabase_service.dart';
 import '../widgets/app_header.dart';
+import '../widgets/player_avatar.dart';
+import 'analysis_screen.dart';
 import 'export_screen.dart';
 
 class SquadsScreen extends StatefulWidget {
@@ -19,6 +22,7 @@ class SquadsScreen extends StatefulWidget {
 class _SquadsScreenState extends State<SquadsScreen> {
   Room? _room;
   int _selectedTeamIndex = 0;
+  String _roleFilter = 'all';
   bool _isLoading = true;
 
   @override
@@ -46,8 +50,21 @@ class _SquadsScreenState extends State<SquadsScreen> {
       );
     }
 
-    final teams = _room?.teams ?? [];
-    final currentTeam = teams.isNotEmpty ? teams[_selectedTeamIndex] : null;
+    final room = _room;
+    final teams = room?.teams ?? [];
+    final currentTeam = teams.isNotEmpty
+        ? teams[_selectedTeamIndex.clamp(0, teams.length - 1)]
+        : null;
+    final mode = AuctionModes.getMode(room?.sport);
+    final totalSpent = teams.fold<int>(
+      0,
+      (sum, t) => sum + ((room?.purseLakhs ?? 0) - t.purseRemainingLakhs).clamp(0, 999999),
+    );
+
+    final filteredPicks = (currentTeam?.picks ?? []).where((pick) {
+      if (_roleFilter == 'all') return true;
+      return Formatters.normalizeRole(pick.player?.role) == _roleFilter;
+    }).toList();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -56,11 +73,24 @@ class _SquadsScreenState extends State<SquadsScreen> {
         subtitle: 'ROOM ${widget.roomCode}',
         actions: [
           IconButton(
-            icon: const Icon(Icons.download_rounded, color: AppColors.gold, size: 20),
-            tooltip: 'Export',
+            icon: const Icon(Icons.auto_awesome_outlined,
+                color: AppColors.greenLight, size: 20),
+            tooltip: 'AI Analysis',
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => ExportScreen(roomCode: widget.roomCode)),
+                MaterialPageRoute(
+                    builder: (_) => AnalysisScreen(roomCode: widget.roomCode)),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.download_rounded,
+                color: AppColors.gold, size: 20),
+            tooltip: 'Export PDF/CSV',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                    builder: (_) => ExportScreen(roomCode: widget.roomCode)),
               );
             },
           ),
@@ -68,17 +98,57 @@ class _SquadsScreenState extends State<SquadsScreen> {
       ),
       body: teams.isEmpty
           ? const Center(
-              child: Text('No squads found for this room', style: TextStyle(color: AppColors.textMuted)),
+              child: Text('No squads found for this room',
+                  style: TextStyle(color: AppColors.textMuted)),
             )
           : Column(
               children: [
-                // Team Tabs Selector
+                // Completed Summary Banner matching SquadsPage.jsx
                 Container(
-                  height: 48,
-                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  margin: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.green.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.green.withOpacity(0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text('✅', style: TextStyle(fontSize: 24)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${widget.roomCode} · ${mode.icon} ${mode.label} · ${teams.length} Teams',
+                              style: const TextStyle(
+                                color: AppColors.greenLight,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              'Total spent across all teams: ${Formatters.formatCurrency(totalSpent)}',
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Team Tabs Selector
+                SizedBox(
+                  height: 46,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     itemCount: teams.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
@@ -92,7 +162,9 @@ class _SquadsScreenState extends State<SquadsScreen> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           decoration: BoxDecoration(
-                            color: isSelected ? color.withOpacity(0.18) : AppColors.surface,
+                            color: isSelected
+                                ? color.withOpacity(0.18)
+                                : AppColors.surfaceCard,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: isSelected ? color : AppColors.border,
@@ -105,7 +177,8 @@ class _SquadsScreenState extends State<SquadsScreen> {
                               Container(
                                 width: 8,
                                 height: 8,
-                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                                decoration: BoxDecoration(
+                                    color: color, shape: BoxShape.circle),
                               ),
                               const SizedBox(width: 8),
                               Text(
@@ -113,15 +186,17 @@ class _SquadsScreenState extends State<SquadsScreen> {
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
-                                  color: isSelected ? Colors.white : AppColors.textMuted,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : AppColors.textMuted,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '(${t.picks.length})',
-                                style: TextStyle(
+                                '${t.picks.length}',
+                                style: GoogleFonts.jetBrainsMono(
                                   fontSize: 10,
-                                  color: isSelected ? color : AppColors.textMuted,
+                                  color: color,
                                 ),
                               ),
                             ],
@@ -132,50 +207,71 @@ class _SquadsScreenState extends State<SquadsScreen> {
                   ),
                 ),
 
-                // Team Summary Card
+                // Team Purse / Quota Summary
                 if (currentTeam != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildStatItem('PURSE REMAINING', Formatters.formatCurrency(currentTeam.purseRemainingLakhs)),
-                          _buildStatItem('SQUAD PLAYERS', '${currentTeam.picks.length}/${_room?.squadLimit ?? 25}'),
-                          _buildStatItem('OVERSEAS', '${currentTeam.overseasCount}/${_room?.maxOverseas ?? 8}'),
-                        ],
-                      ),
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceCard,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildStatItem('SQUAD',
+                            '${currentTeam.picks.length}/${room?.squadLimit ?? 25}'),
+                        _buildStatItem('OVERSEAS',
+                            '${currentTeam.overseasCount}/${room?.maxOverseas ?? 8}'),
+                        _buildStatItem(
+                          'PURSE LEFT',
+                          Formatters.formatCurrency(
+                              currentTeam.purseRemainingLakhs),
+                        ),
+                      ],
                     ),
                   ),
 
+                // Role Filter Pills matching SquadsPage.jsx
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      _buildRoleChip('all', 'ALL'),
+                      _buildRoleChip('batsman', 'BAT'),
+                      _buildRoleChip('allrounder', 'ALL-R'),
+                      _buildRoleChip('bowler', 'BOWL'),
+                      _buildRoleChip('wicketkeeper', 'WK'),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+
                 // Player List
                 Expanded(
-                  child: currentTeam == null || currentTeam.picks.isEmpty
+                  child: filteredPicks.isEmpty
                       ? const Center(
                           child: Text(
-                            'No players in this squad',
+                            'No players match this filter',
                             style: TextStyle(color: AppColors.textMuted),
                           ),
                         )
                       : ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          itemCount: currentTeam.picks.length,
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                          itemCount: filteredPicks.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 8),
                           itemBuilder: (context, index) {
-                            final pick = currentTeam.picks[index];
+                            final pick = filteredPicks[index];
                             final p = pick.player;
                             final roleColor = AppColors.getRoleColor(p?.role);
 
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: AppColors.surface,
+                                color: AppColors.surfaceCard,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: AppColors.border),
                               ),
@@ -183,31 +279,69 @@ class _SquadsScreenState extends State<SquadsScreen> {
                                 children: [
                                   Text(
                                     '#${index + 1}',
-                                    style: GoogleFonts.spaceMono(
+                                    style: GoogleFonts.jetBrainsMono(
                                       fontSize: 11,
                                       color: AppColors.textMuted,
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
+                                  const SizedBox(width: 10),
+                                  PlayerAvatar(
+                                    player: p,
+                                    size: 42,
+                                    border: Border.all(
+                                      color: roleColor.withOpacity(0.55),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
                                           children: [
-                                            Text(
-                                              p?.name ?? 'Player',
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.white,
+                                            Flexible(
+                                              child: Text(
+                                                p?.name ?? 'Player',
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.white,
+                                                ),
                                               ),
                                             ),
                                             const SizedBox(width: 6),
                                             Text(
-                                              AppColors.getCountryFlag(p?.country),
-                                              style: const TextStyle(fontSize: 12),
+                                              AppColors.getCountryFlag(
+                                                  p?.country),
+                                              style:
+                                                  const TextStyle(fontSize: 12),
                                             ),
+                                            if (p?.isOverseas == true) ...[
+                                              const SizedBox(width: 4),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                        vertical: 1),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.gold
+                                                      .withOpacity(0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: const Text(
+                                                  'OS',
+                                                  style: TextStyle(
+                                                    fontSize: 8,
+                                                    color: AppColors.gold,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ],
                                         ),
                                         const SizedBox(height: 2),
@@ -223,8 +357,9 @@ class _SquadsScreenState extends State<SquadsScreen> {
                                     ),
                                   ),
                                   Text(
-                                    Formatters.formatCurrency(pick.pricePaidLakhs),
-                                    style: GoogleFonts.spaceMono(
+                                    Formatters.formatCurrency(
+                                        pick.pricePaidLakhs),
+                                    style: GoogleFonts.jetBrainsMono(
                                       fontSize: 14,
                                       fontWeight: FontWeight.bold,
                                       color: AppColors.gold,
@@ -241,13 +376,36 @@ class _SquadsScreenState extends State<SquadsScreen> {
     );
   }
 
+  Widget _buildRoleChip(String key, String label) {
+    final selected = _roleFilter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: selected ? AppColors.background : AppColors.textSecondary,
+          ),
+        ),
+        selected: selected,
+        selectedColor: AppColors.gold,
+        backgroundColor: AppColors.surfaceCard,
+        side: BorderSide(color: selected ? AppColors.gold : AppColors.border),
+        onSelected: (_) => setState(() => _roleFilter = key),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
   Widget _buildStatItem(String label, String value) {
     return Column(
       children: [
         Text(
           value,
-          style: GoogleFonts.spaceMono(
-            fontSize: 14,
+          style: GoogleFonts.jetBrainsMono(
+            fontSize: 13,
             fontWeight: FontWeight.bold,
             color: AppColors.gold,
           ),
@@ -255,7 +413,8 @@ class _SquadsScreenState extends State<SquadsScreen> {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(fontSize: 9, color: AppColors.textMuted, letterSpacing: 0.5),
+          style: const TextStyle(
+              fontSize: 9, color: AppColors.textMuted, letterSpacing: 0.5),
         ),
       ],
     );

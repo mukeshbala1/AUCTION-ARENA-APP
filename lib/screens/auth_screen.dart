@@ -10,12 +10,10 @@ import 'join_room_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   final bool initialIsSignUp;
-  final bool isGuestDirect;
 
   const AuthScreen({
     super.key,
     this.initialIsSignUp = false,
-    this.isGuestDirect = false,
   });
 
   @override
@@ -39,9 +37,6 @@ class _AuthScreenState extends State<AuthScreen> {
   void initState() {
     super.initState();
     isSignUp = widget.initialIsSignUp;
-    if (widget.isGuestDirect) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _handleGuestLogin());
-    }
 
     // Listen to Supabase Auth State (catches OAuth redirect from web or native)
     _authSubscription = SupabaseService().onAuthStateChange.listen((data) async {
@@ -166,34 +161,10 @@ class _AuthScreenState extends State<AuthScreen> {
       if (mounted) {
         String msg = e.toString().replaceAll('Exception: ', '').replaceAll('PlatformException(', '').replaceAll(')', '');
         if (msg.contains('10') || msg.contains('ApiException')) {
-          msg = 'Google Play Services configuration needed: Android Client ID with SHA-1 fingerprint. You can also sign in directly with Email or play as Guest below.';
+          msg = 'Google Play Services configuration needed: Android Client ID with SHA-1 fingerprint. You can also sign in directly with Email below.';
         }
         setState(() => _errorMessage = msg);
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _handleGuestLogin() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final res = await SupabaseService().signInAnonymously(
-        name: 'Guest Manager',
-        teamName: 'Dream XI',
-      );
-      if (res.user != null && mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const DashboardScreen()),
-          (route) => false,
-        );
-      }
-    } catch (e) {
-      setState(() => _errorMessage = 'Guest login notice: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -540,17 +511,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
-                  // 4. Instant Guest Access
-                  TextButton.icon(
-                    onPressed: _isLoading ? null : _handleGuestLogin,
-                    icon: const Icon(Icons.flash_on, size: 16, color: AppColors.gold),
-                    label: const Text('Play Immediately as Guest'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
 
                   // Footer (Exact same as auctionarena.org)
                   const Text(
